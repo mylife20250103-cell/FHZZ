@@ -82,7 +82,7 @@ PyInstaller 未列入 `requirements.txt`；本机现有环境已安装。spec �
 I:\OneDrive\OneDrive - Lion\【采购仓储】\【发货单】\【发票合并】\发票系统\发票合并系统_V<版本号>\
 ```
 
-V1.1.25 已于 2026-11-23 发布。公司 OneDrive 新版目录的 9 个交付文件均与本地包通过逐文件 SHA256 对照。GitHub 最新发布包含 EXE、ZIP 和校验清单，附件大小和 SHA256 均已验证。云端同步由 OneDrive 客户端负责。[GitHub Release](https://github.com/mylife20250103-cell/FHZZ/releases/tag/v1.1.25)
+V1.1.26 已于 2026-12-02 发布。公司 OneDrive 新版目录的 9 个文件均已与本地包逐一校验。GitHub 最新发布包含 EXE、ZIP 和 SHA256 清单，附件大小和 SHA256 均与本地一致。云端同步由 OneDrive 客户端负责。[GitHub Release](https://github.com/mylife20250103-cell/FHZZ/releases/tag/v1.1.26)
 
 ## Git
 
