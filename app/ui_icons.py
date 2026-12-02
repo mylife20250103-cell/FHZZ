@@ -20,12 +20,12 @@ _PATHS = {
 }
 
 
-def navigation_icon(name: str) -> QIcon:
+def navigation_icon(name: str, *, color: str = "#51637B", checked_color: str | None = None) -> QIcon:
     icon = QIcon()
-    for state, color in ((QIcon.Off, "#68686E"), (QIcon.On, "#005DBB")):
+    for state, stroke in ((QIcon.Off, color), (QIcon.On, checked_color or color)):
         svg = (
             '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">'
-            f'<g fill="none" stroke="{color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'
+            f'<g fill="none" stroke="{stroke}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">'
             f'{_PATHS[name]}</g></svg>'
         )
         pixmap = QPixmap(40, 40)

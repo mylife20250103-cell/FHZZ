@@ -23,6 +23,7 @@ from app.pages.sensitive_page import SensitivePage
 from app.pages.maintain_page import MaintainPage
 from app.pages.tracking_page import TrackingPage
 from app.pages.watchlist_page import WatchlistPage
+from app.styles import NAV_ICON_ACTIVE_COLOR, NAV_ICON_COLOR
 from app.version import APP_NAME, APP_VERSION_LABEL
 from app.ui_icons import navigation_icon
 
@@ -60,18 +61,31 @@ class MainWindow(QMainWindow):
         sidebar.setFixedWidth(215)
 
         sidebar_layout = QVBoxLayout(sidebar)
-        sidebar_layout.setContentsMargins(14, 24, 14, 20)
+        sidebar_layout.setContentsMargins(14, 24, 14, 16)
         sidebar_layout.setSpacing(4)
 
-        title = QLabel("发票合并系统")
+        brand = QHBoxLayout()
+        brand.setSpacing(10)
+        brand_mark = QLabel()
+        brand_mark.setObjectName("BrandMark")
+        brand_mark.setFixedSize(36, 36)
+        brand_mark.setAlignment(Qt.AlignCenter)
+        brand_mark.setPixmap(navigation_icon("invoice", color=NAV_ICON_ACTIVE_COLOR).pixmap(QSize(22, 22)))
+        brand.addWidget(brand_mark)
+
+        brand_text = QVBoxLayout()
+        brand_text.setSpacing(2)
+        title = QLabel(APP_NAME)
         title.setObjectName("AppTitle")
 
         version = QLabel(APP_VERSION_LABEL)
         version.setObjectName("AppVersion")
 
-        sidebar_layout.addWidget(title)
-        sidebar_layout.addWidget(version)
-        sidebar_layout.addSpacing(18)
+        brand_text.addWidget(title)
+        brand_text.addWidget(version)
+        brand.addLayout(brand_text, 1)
+        sidebar_layout.addLayout(brand)
+        sidebar_layout.addSpacing(24)
         workspace_title = QLabel("工作空间")
         workspace_title.setObjectName("SidebarSection")
         sidebar_layout.addWidget(workspace_title)
@@ -95,7 +109,7 @@ class MainWindow(QMainWindow):
             button.setObjectName("NavButton")
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)
-            button.setIcon(navigation_icon(route))
+            button.setIcon(navigation_icon(route, color=NAV_ICON_COLOR, checked_color=NAV_ICON_ACTIVE_COLOR))
             button.setIconSize(QSize(20, 20))
 
             button.clicked.connect(
@@ -111,24 +125,22 @@ class MainWindow(QMainWindow):
         # 系统信息
         # ==========================================
 
-        system_title = QLabel("系统信息")
-
-        system_title.setObjectName("SidebarSection")
-
         username = getpass.getuser()
         computer = socket.gethostname()
 
+        footer = QFrame()
+        footer.setObjectName("SidebarFooter")
+        footer_layout = QVBoxLayout(footer)
+        footer_layout.setContentsMargins(10, 8, 10, 8)
         system_info = QLabel(
             f"当前用户：{username}\n"
-            f"计算机：{computer}\n"
-            f"版本号：{APP_VERSION_LABEL}"
+            f"计算机：{computer}"
         )
-
         system_info.setObjectName("SidebarInfo")
+        system_info.setWordWrap(True)
 
-        sidebar_layout.addWidget(system_title)
-        sidebar_layout.addSpacing(8)
-        sidebar_layout.addWidget(system_info)
+        footer_layout.addWidget(system_info)
+        sidebar_layout.addWidget(footer)
 
         root.addWidget(sidebar)
 

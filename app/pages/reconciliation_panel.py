@@ -112,7 +112,7 @@ class ReconciliationPanel(QFrame):
         self._status_delegate = _StatusBadgeDelegate(self.table)
         self.table.setItemDelegateForColumn(14, self._status_delegate)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        for c,width in enumerate([155,220,85,70,190,190,55,100,115,130,110,110,130,110,145,310,280,180,220]):
+        for c,width in enumerate([155,176,85,70,190,190,55,100,115,130,110,110,130,110,145,310,280,180,220]):
             self.table.setColumnWidth(c,width)
         # 正常桌面宽度先展示做判断所需的列，支持数据仍可横向展开。
         header = self.table.horizontalHeader()

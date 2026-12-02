@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.styles import (
+    METRIC_ID_STYLE,
     METRIC_STYLE,
     PRIMARY_BUTTON_STYLE,
     STATUS_ERROR_STYLE,
@@ -495,6 +496,7 @@ class InvoicePage(QWidget):
         )
 
         stats = QHBoxLayout()
+        stats.setSpacing(14)
 
         self.date_id_value = QLabel("—")
         self.invoice_value = QLabel("—")
@@ -545,7 +547,7 @@ class InvoicePage(QWidget):
             ),
         ]
 
-        for name, label in items:
+        for index, (name, label) in enumerate(items):
 
             box = QVBoxLayout()
 
@@ -556,7 +558,7 @@ class InvoicePage(QWidget):
             )
 
             label.setStyleSheet(
-                METRIC_STYLE
+                METRIC_ID_STYLE if index < 3 else METRIC_STYLE
             )
 
             box.addWidget(
