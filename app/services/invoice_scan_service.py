@@ -444,6 +444,8 @@ def collect_invoice_files(
 
 def read_system_meta(
     path: Path,
+    *,
+    read_only: bool = False,
 ) -> tuple[
     dict | None,
     str | None,
@@ -453,7 +455,7 @@ def read_system_meta(
 
         workbook = load_workbook(
             path,
-            read_only=False,
+            read_only=read_only,
             data_only=False,
             keep_links=False,
         )
@@ -490,6 +492,10 @@ def read_system_meta(
                 f"{path.name}："
                 "_SystemMeta 必须为 veryHidden"
             )
+
+        if read_only:
+            # 有些导出文件的工作表范围与实际元数据行不符。
+            ws.reset_dimensions()
 
         values = {}
 
@@ -583,6 +589,16 @@ def _keep_latest_generation(
 # 主扫描
 # =========================================================
 
+def _is_outside_scan_dates(path: Path, allowed_dates: set[str]) -> bool:
+    """只有完整读到元数据且日期不在范围内，才省略整簿读取。"""
+    try:
+        meta, _ = read_system_meta(path, read_only=True)
+    except Exception:
+        # 流式解析失败时交回完整读取，由原扫描生成文件级错误。
+        return False
+    return meta is not None and meta["DateID"] not in allowed_dates
+
+
 def scan_original_invoices(
     date_id: str,
     directories: list[Path],
@@ -652,6 +668,8 @@ def scan_original_invoices(
     staged: list[tuple[Path, dict]] = []
 
     for path in files:
+        if _is_outside_scan_dates(path, allowed_dates):
+            continue
 
         meta, meta_error = (
             read_system_meta(path)

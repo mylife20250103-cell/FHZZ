@@ -1,4 +1,6 @@
+from io import BytesIO
 from pathlib import Path
+from zipfile import ZipFile
 
 import pytest
 from openpyxl import Workbook
@@ -85,6 +87,52 @@ def test_scan_rejects_wrong_carrier_in_manual_directory(tmp_path, country_addres
     result = scan_original_invoices("20260819", [tmp_path], carrier_code="KYD", country_code="US")
     assert not result.passed
     assert any("物流商" in error for error in result.errors)
+
+
+def test_scan_filters_by_metadata_before_loading_full_workbooks(tmp_path, country_address_book, monkeypatch):
+    old_path = tmp_path / "20260819_old_meta.xlsx"
+    current_path = tmp_path / "20260818_current_meta.xlsx"
+    _write_meta_invoice(old_path, DateID="20260818", WarehouseCode="LGB8")
+    _write_meta_invoice(current_path, WarehouseCode="LGB8")
+    # Older exports can declare an undersized used range for _SystemMeta.
+    with ZipFile(BytesIO(old_path.read_bytes())) as original, ZipFile(old_path, "w") as revised:
+        for name in original.namelist():
+            content = original.read(name)
+            if name == "xl/worksheets/sheet2.xml":
+                content = content.replace(b'dimension ref="A1:B14"', b'dimension ref="A1:B9"')
+            revised.writestr(name, content)
+
+    opened = []
+    original_load = invoice_scan_service.load_workbook
+
+    def track_load(path, **kwargs):
+        opened.append((path, kwargs["read_only"]))
+        return original_load(path, **kwargs)
+
+    monkeypatch.setattr(invoice_scan_service, "load_workbook", track_load)
+    result = scan_original_invoices("20260819", [tmp_path], carrier_code="KYD", country_code="US")
+
+    assert result.passed, result.errors
+    assert [Path(record.path) for record in result.records] == [current_path]
+    assert (old_path, True) in opened
+    assert (old_path, False) not in opened
+    assert (current_path, False) in opened
+
+
+def test_scan_still_rejects_broken_invoice_sheet_with_valid_metadata(tmp_path, country_address_book):
+    path = tmp_path / "broken.xlsx"
+    _write_meta_invoice(path, WarehouseCode="LGB8")
+    with ZipFile(BytesIO(path.read_bytes())) as original, ZipFile(path, "w") as revised:
+        for name in original.namelist():
+            content = original.read(name)
+            if name == "xl/worksheets/sheet1.xml":
+                content = content.removesuffix(b"</worksheet>")
+            revised.writestr(name, content)
+
+    result = scan_original_invoices("20260819", [tmp_path], carrier_code="KYD", country_code="US")
+
+    assert not result.passed
+    assert any("broken.xlsx" in error and "Excel 无法读取" in error for error in result.errors)
 
 
 def _country_record(country, carrier="KYD", **overrides):
