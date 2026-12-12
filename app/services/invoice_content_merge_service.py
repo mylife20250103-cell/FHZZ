@@ -14,7 +14,7 @@ from app.services.batch_service import (
     save_status,
 )
 from app.services.invoice_adapters import get_adapter
-from app.services.invoice_scan_service import read_system_meta, sha256_file
+from app.services.invoice_scan_service import read_verified_copy
 from app.services.invoice_country_service import (
     InvoiceCountryError, WarehouseCountries, invoice_scope, validate_plan_scope,
 )
@@ -113,6 +113,7 @@ def run_content_merge(batch: BatchRecord) -> ContentMergeResult:
             group_work.mkdir(parents=True, exist_ok=True)
 
             local_inputs = []
+            mc_sources = {}
             group_errors = []
 
             for source in group["input_files"]:
@@ -135,7 +136,7 @@ def run_content_merge(batch: BatchRecord) -> ContentMergeResult:
 
                 local_inputs.append(local_path)
 
-                meta, meta_error = read_system_meta(local_path)
+                meta, meta_error, digest = read_verified_copy(local_path, batch.verified)
                 if meta_error:
                     group_errors.append(meta_error)
                     continue
@@ -152,7 +153,7 @@ def run_content_merge(batch: BatchRecord) -> ContentMergeResult:
                     if (expected is None or list(key) not in group["machine_keys"]
                             or meta["WarehouseCode"] != group["warehouse_code"]):
                         raise InvoiceCountryError("输入发票身份/仓库与计划不一致")
-                    if sha256_file(local_path) != expected["sha256"]:
+                    if digest != expected["sha256"]:
                         raise InvoiceCountryError("输入发票 SHA256 已变化，请重新原始扫描")
                 except InvoiceCountryError as exc:
                     group_errors.append(f"{source_path.name}：{exc}")
@@ -161,6 +162,8 @@ def run_content_merge(batch: BatchRecord) -> ContentMergeResult:
                 group_errors.extend(
                     adapter.validate_source(local_path, meta)
                 )
+                if digest in batch.verified.mc_values:
+                    mc_sources[local_path] = batch.verified.mc_values[digest]
 
             errors.extend(group_errors)
 
@@ -171,6 +174,7 @@ def run_content_merge(batch: BatchRecord) -> ContentMergeResult:
                 continue
 
             enriched = dict(group)
+            enriched["verified_mc_sources"] = mc_sources
             enriched["input_files"] = [str(path) for path in local_inputs]
             enriched["date_id"] = batch.date_id
             enriched["merge_plan_hash"] = merge_plan_hash

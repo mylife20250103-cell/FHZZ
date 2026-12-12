@@ -3,11 +3,26 @@ from __future__ import annotations
 from pathlib import Path
 
 from app.services.invoice_scan_service import (
+    collect_invoice_files,
     load_registered_sources,
     load_source_entries,
     resolve_invoice_scan_directories,
     scan_original_invoices,
 )
+
+
+def test_collect_invoice_files_prunes_archives_and_preserves_explicit_roots(tmp_path):
+    current = tmp_path / "current"
+    archive = current / "历史归档"
+    nested = current / "nested"
+    archive.mkdir(parents=True)
+    nested.mkdir()
+    paths = [archive / "old.xlsx", nested / "part.XLSX", current / "a.xlsx"]
+    for path in paths + [nested / ".~tmp_test.xlsx", current / "notes.txt", current / "~$a.xlsx"]:
+        path.touch()
+
+    assert collect_invoice_files([current, nested]) == [paths[2], paths[1]]
+    assert collect_invoice_files([current, archive, nested]) == [paths[2], paths[1], paths[0]]
 
 
 def test_load_registered_sources_true(tmp_path, monkeypatch):

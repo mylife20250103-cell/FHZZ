@@ -4,14 +4,14 @@ import os
 import shutil
 import stat
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 from app.app_logging import log_event
 from app.invoice_config import BATCH_ROOT
 from app.json_io import read_json, write_json
-from app.services.invoice_scan_service import InvoiceRecord, ScanResult
+from app.services.invoice_scan_service import InvoiceRecord, ScanResult, VerifiedSources
 from app.services.invoice_country_service import InvoiceCountryError, invoice_scope
 
 
@@ -72,6 +72,7 @@ class BatchRecord:
     content_hash: str
     snapshot: dict
     status_payload: dict
+    verified: VerifiedSources = field(default_factory=VerifiedSources, repr=False, compare=False)
 
     @property
     def stage(self) -> int:
@@ -274,6 +275,15 @@ def load_batch(directory: Path) -> BatchRecord | None:
         snapshot=snapshot,
         status_payload=status_payload,
     )
+
+
+def reload_batch(batch: BatchRecord) -> BatchRecord | None:
+    """阶段切换只在同一批次内传递首扫验证结果。重启恢复仍走 load_batch。"""
+    current = load_batch(batch.directory)
+    if (current is not None and current.batch_id == batch.batch_id
+            and current.content_hash == batch.content_hash):
+        current.verified = batch.verified
+    return current
 
 
 def list_batches(date_id: str) -> list[BatchRecord]:
@@ -525,6 +535,7 @@ def ensure_batch_after_first_scan(
     if active is not None:
 
         if active.content_hash == content_hash:
+            active.verified = result.verified
             return active, "reused"
 
         invalidate_batch(
@@ -576,6 +587,7 @@ def ensure_batch_after_first_scan(
         content_hash=content_hash,
         snapshot=snapshot,
         status_payload=status_payload,
+        verified=result.verified,
     )
 
     return record, "created"

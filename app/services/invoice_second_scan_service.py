@@ -14,8 +14,7 @@ from app.services.batch_service import (
 from app.services.invoice_fast_merge_service import quick_merge_root
 from app.services.invoice_scan_service import (
     collect_invoice_files,
-    read_system_meta,
-    sha256_file,
+    read_verified_copy,
     validate_carton_number,
     validate_source_id,
 )
@@ -216,7 +215,7 @@ def run_second_scan(batch: BatchRecord) -> SecondScanResult:
 
     for path in files:
 
-        meta, meta_error = read_system_meta(path)
+        meta, meta_error, file_hash = read_verified_copy(path, batch.verified)
 
         if meta_error:
             errors.append(meta_error)
@@ -238,12 +237,6 @@ def run_second_scan(batch: BatchRecord) -> SecondScanResult:
         )
         if carton_error:
             errors.append(f"{path.name}：{carton_error}")
-
-        try:
-            file_hash = sha256_file(path)
-        except Exception as exc:
-            errors.append(f"{path.name}：SHA256 失败：{exc}")
-            continue
 
         scan_items.append(
             IdentityItem(

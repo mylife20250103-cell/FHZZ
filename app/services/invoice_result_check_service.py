@@ -4,10 +4,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from openpyxl import load_workbook
-
 from app.app_logging import log_event
 from app.json_io import read_json, write_json
+from app.services import sensitive_word_service as sensitive
 from app.services.batch_service import (
     STATUS_CHECK_PASSED,
     BatchRecord,
@@ -25,17 +24,6 @@ class ResultCheckOutcome:
     warning_count: int
     errors: list[str]
     warnings: list[str]
-
-
-def _sensitive_warning_count(files: list[Path]) -> tuple[int, list[str]]:
-
-    try:
-        from app.services.sensitive_word_service import scan_output_files
-    except ImportError:
-        return 0, []
-
-    result = scan_output_files(files)
-    return result.hit_count, result.warning_messages
 
 
 def run_result_check(batch: BatchRecord) -> ResultCheckOutcome:
@@ -63,6 +51,33 @@ def run_result_check(batch: BatchRecord) -> ResultCheckOutcome:
     errors: list[str] = []
     warnings: list[str] = []
     actual_files: list[Path] = []
+    scanned_files: set[Path] = set()
+    hits: list[sensitive.SensitiveHit] = []
+    rules = None
+    profiles = None
+    config_error: Exception | None = None
+
+    def check_sensitive(output: Path, workbook) -> None:
+        nonlocal rules, profiles, config_error
+        if errors or config_error is not None:
+            return
+        if rules is None:
+            try:
+                rules = sensitive.load_keyword_rules()
+                profiles = sensitive.load_scan_profiles()
+            except Exception as exc:
+                # 只有整批结构校验通过时才报告词库配置异常。
+                config_error = exc
+                return
+        resolved = output.resolve()
+        if resolved in scanned_files:
+            return
+        scanned_files.add(resolved)
+        try:
+            hits.extend(sensitive.scan_loaded_workbook(output, workbook, rules, profiles))
+        except Exception:
+            # 维持原结果检查的口径，仅展示敏感词命中。
+            return
 
     for group in groups:
 
@@ -84,21 +99,11 @@ def run_result_check(batch: BatchRecord) -> ResultCheckOutcome:
 
         actual_files.append(output)
 
-        try:
-            if output.suffix.lower() != ".xls":
-                workbook = load_workbook(output, data_only=False)
-                workbook.close()
-        except Exception as exc:
-            errors.append(f"{output.name}：无法打开：{exc}")
-            continue
-
         enriched = dict(group)
         enriched["date_id"] = batch.date_id
         enriched["merge_plan_hash"] = merge_plan_hash
 
-        errors.extend(
-            adapter.validate_output(output, enriched)
-        )
+        errors.extend(adapter.validate_output(output, enriched, on_validated=check_sensitive))
 
     if len(actual_files) != len(groups) and not any(
         "缺少输出文件" in item for item in errors
@@ -111,8 +116,11 @@ def run_result_check(batch: BatchRecord) -> ResultCheckOutcome:
     sensitive_messages: list[str] = []
 
     if not errors:
-        warning_count, sensitive_messages = _sensitive_warning_count(
-            actual_files
+        if config_error is not None:
+            raise config_error
+        warning_count = len(hits)
+        sensitive_messages = sensitive.sensitive_warning_messages(
+            sensitive.aggregate_hits(hits), has_rules=bool(rules),
         )
         warnings.extend(sensitive_messages)
 

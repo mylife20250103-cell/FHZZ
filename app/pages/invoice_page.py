@@ -62,7 +62,7 @@ from app.services.batch_service import (
     complete_batch,
     enforce_single_active,
     ensure_batch_after_first_scan,
-    load_batch,
+    reload_batch,
     missing_official_outputs,
     official_output_dir,
     scan_result_from_snapshot,
@@ -1097,7 +1097,7 @@ class InvoicePage(QWidget):
         if self.current_batch is None:
             return None
 
-        record = load_batch(self.current_batch.directory)
+        record = reload_batch(self.current_batch)
 
         if record is not None:
             self.apply_batch(record)

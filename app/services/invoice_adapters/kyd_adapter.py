@@ -256,7 +256,7 @@ class KydAdapter(InvoiceMergeAdapter):
             lines=lines,
         )
 
-    def validate_output(self, output_path, group: dict) -> list[str]:
+    def validate_output(self, output_path, group: dict, *, on_validated=None) -> list[str]:
 
         errors = []
         path = Path(output_path)
@@ -340,24 +340,26 @@ class KydAdapter(InvoiceMergeAdapter):
                         )
             except AdapterError as exc:
                 errors.append(str(exc))
+            pic_count = 0
+            for _pos, rec, ln, payload in iter_biff(book):
+                if rec == 0x005D and ln >= 8:
+                    _ft, _cb, ot, _oid = struct.unpack_from(
+                        "<HHHH",
+                        payload,
+                        0,
+                    )
+                    if ot == 8:
+                        pic_count += 1
+            if pic_count < group["input_count"]:
+                errors.append(
+                    f"{path.name}：浮动图片 {pic_count} 张，"
+                    f"少于箱数 {group['input_count']}"
+                )
+
+            if not errors and on_validated is not None:
+                on_validated(path, wb)
         finally:
             wb.release_resources()
-
-        pic_count = 0
-        for _pos, rec, ln, payload in iter_biff(book):
-            if rec == 0x005D and ln >= 8:
-                _ft, _cb, ot, _oid = struct.unpack_from(
-                    "<HHHH",
-                    payload,
-                    0,
-                )
-                if ot == 8:
-                    pic_count += 1
-        if pic_count < group["input_count"]:
-            errors.append(
-                f"{path.name}：浮动图片 {pic_count} 张，"
-                f"少于箱数 {group['input_count']}"
-            )
 
         return errors
 

@@ -2,9 +2,9 @@
 
 面向多店铺 Amazon FBA 发货工作的 Windows 桌面程序，用于汇总物流询价、合并货代商业发票、查看发货和物流轨迹，以及批量修改渠道、检查敏感词。
 
-当前代码版本为 **v1.1.27**。业务数据、模板和公共配置主要放在公司 OneDrive，程序代码由 Git 管理。
+当前代码版本为 **v1.1.28**。业务数据、模板和公共配置主要放在公司 OneDrive，程序代码由 Git 管理。
 
-请使用 `发票合并系统_V1.1.27.exe`。发票中心先读取发票元数据确定日期，对所选日期内的发票执行完整校验。货件数据核对可直接粘贴迈创括号或四列报数，也可粘贴皓鹏 HPT 多行原文，皓鹏整票最低计费重为 21kg。
+请使用 `发票合并系统_V1.1.28.exe`。发票中心优化了原始扫描、二次扫描、内容合并和结果检查的读取。货件数据核对可直接粘贴迈创括号或四列报数，也可粘贴皓鹏 HPT 多行原文，皓鹏整票最低计费重为 21kg。
 
 迈创报数只列部分FBA时，所列FBA须全部唯一对应一份发票，重量仍按该票全部货箱核算，并显示关联方式与未列FBA。该行为自V1.1.22提供；V1.1.21仍使用原完整集合匹配。验证与交付状态见[V1.1.22发布记录](docs/releases/V1.1.22.md)。
 
@@ -23,6 +23,7 @@
 - [V1.1.25 迈创四列报数](docs/releases/V1.1.25.md)：直接粘贴四列报数及批次验证记录。
 - [V1.1.26 桌面界面美化](docs/releases/V1.1.26.md)：工作台、共享主题和小窗口布局。
 - [V1.1.27 原始扫描提速](docs/releases/V1.1.27.md)：日期预筛、样本测速与校验结果。
+- [V1.1.28 发票流程提速](docs/releases/V1.1.28.md)记录性能实测与 Excel 退出诊断。
 - [维护入口](AGENTS.md)：后续维护时先读取的项目约定。
 - [早期追踪调查](docs/shipment_tracking/current_system_map.md)：历史设计依据，部分结论已被后续实现替代。
 
@@ -75,7 +76,7 @@ py -3.11 -m venv .venv
 & .\.venv\Scripts\python.exe -m PyInstaller --noconfirm InvoiceMergeSystem.spec
 ```
 
-PyInstaller 未列入 `requirements.txt`，本机现有环境已安装。spec 在分析依赖前将构建 PATH 限定为当前 Python 和 Windows 系统目录，包自身 DLL 由 hook 收集，防止宿主工具的同名 ICU/OpenSSL 混入。当前版本的 EXE 路径为 `dist/发票合并系统_V1.1.27.exe`，完整包路径为 `release/发票合并系统_V1.1.27.zip`。发版前实际启动 EXE 并检查主界面。验证和交付状态查阅[发布记录](docs/releases/V1.1.27.md)。
+PyInstaller 未列入 `requirements.txt`，本机现有环境已安装。spec 在分析依赖前将构建 PATH 限定为当前 Python 和 Windows 系统目录，包自身 DLL 由 hook 收集，防止宿主工具的同名 ICU/OpenSSL 混入。当前版本的 EXE 路径为 `dist/发票合并系统_V1.1.28.exe`，完整包路径为 `release/发票合并系统_V1.1.28.zip`。发版前实际启动 EXE 并检查主界面。详见[发布记录](docs/releases/V1.1.28.md)。
 
 正式发版复制到公司 OneDrive 的版本目录：
 
@@ -87,6 +88,6 @@ GitHub 发布附件包含 EXE、ZIP 和 SHA256 清单。公司 OneDrive 目录�
 
 ## Git
 
-仓库远程地址为 `mylife20250103-cell/FHZZ`。本次沿用 `dev` 分支，版本标签为 `v1.1.27`。[GitHub 仓库](https://github.com/mylife20250103-cell/FHZZ)
+仓库远程地址为 `mylife20250103-cell/FHZZ`。本次沿用 `dev` 分支，版本标签为 `v1.1.28`。[GitHub 仓库](https://github.com/mylife20250103-cell/FHZZ)
 
 代码仓库与 OneDrive 业务数据需要分别保留。`dist/`、`release/`、`build/`、`.venv/`、`temp/` 和 `logs/` 当前被 Git 忽略，提交代码不会把这些内容一起备份。

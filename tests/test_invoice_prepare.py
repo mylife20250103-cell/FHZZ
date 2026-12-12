@@ -77,8 +77,8 @@ def test_prepare_merge_runs_three_steps(tmp_path, monkeypatch):
         fake_plan,
     )
     monkeypatch.setattr(
-        "app.services.invoice_prepare_service.load_batch",
-        lambda directory: batch,
+        "app.services.invoice_prepare_service.reload_batch",
+        lambda record: batch,
     )
 
     result = run_prepare_merge(batch)
@@ -103,8 +103,8 @@ def test_prepare_merge_stops_on_quick_merge_fail(tmp_path, monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        "app.services.invoice_prepare_service.load_batch",
-        lambda directory: batch,
+        "app.services.invoice_prepare_service.reload_batch",
+        lambda record: batch,
     )
 
     result = run_prepare_merge(batch)
@@ -156,8 +156,8 @@ def test_prepare_merge_resumes_from_second_scan(tmp_path, monkeypatch):
         fake_plan,
     )
     monkeypatch.setattr(
-        "app.services.invoice_prepare_service.load_batch",
-        lambda directory: batch,
+        "app.services.invoice_prepare_service.reload_batch",
+        lambda record: batch,
     )
 
     result = run_prepare_merge(batch)

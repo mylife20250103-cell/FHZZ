@@ -61,7 +61,8 @@ class InvoiceMergeAdapter:
 
         raise NotImplementedError
 
-    def validate_output(self, output_path, group: dict) -> list[str]:
+    def validate_output(self, output_path, group: dict, *, on_validated=None) -> list[str]:
+        """校验通过时，可在关闭工作簿前将它交给调用方继续只读检查。"""
 
         raise NotImplementedError
 

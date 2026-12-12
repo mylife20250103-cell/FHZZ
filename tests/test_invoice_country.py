@@ -106,7 +106,11 @@ def test_scan_filters_by_metadata_before_loading_full_workbooks(tmp_path, countr
     original_load = invoice_scan_service.load_workbook
 
     def track_load(path, **kwargs):
-        opened.append((path, kwargs["read_only"]))
+        source = path
+        if isinstance(path, BytesIO):
+            assert path.getvalue() == current_path.read_bytes()
+            source = current_path
+        opened.append((source, kwargs["read_only"]))
         return original_load(path, **kwargs)
 
     monkeypatch.setattr(invoice_scan_service, "load_workbook", track_load)

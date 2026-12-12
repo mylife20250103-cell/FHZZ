@@ -110,6 +110,20 @@ def test_fill_official_template_without_excel(tmp_path):
     assert pics >= 1
     assert indexes == 3
     assert dbcells >= 6
+
+    from app.services import sensitive_word_service as sensitive
+
+    rule = sensitive.KeywordRule("雏菊", "测试", True, ["ProductCN"], [])
+    expected = sensitive.scan_workbook(dest, [rule])
+    hits = []
+    group = {"warehouse_code": "GYR2", "carton_numbers": ["FBA33U000001"], "input_count": 1}
+    errors = KydAdapter().validate_output(
+        dest, group, on_validated=lambda path, book: hits.extend(
+            sensitive.scan_loaded_workbook(path, book, [rule])
+        ),
+    )
+    assert not errors
+    assert len(expected) == 1 and hits == expected
     recs = list(iter_biff(book))
     db_pos = [pos for pos, rec, _ln, _payload in recs if rec == 0x00D7]
     for _pos, rec, ln, payload in recs:

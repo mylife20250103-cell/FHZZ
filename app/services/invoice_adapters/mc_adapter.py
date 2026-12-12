@@ -4,9 +4,11 @@ import atexit
 import re
 import shutil
 from pathlib import Path
+from time import perf_counter
 
 from openpyxl import load_workbook
 
+from app.app_logging import log_event
 from app.excel_com import close_workbook, open_workbook
 from app.invoice_config import CENTRAL_ADDRESS_PATH, MC_TEMPLATE_PATH, appdata_root
 from app.services.address_library import load_mc_address_rows
@@ -30,11 +32,27 @@ def close_mc_excel() -> None:
     _mc_excel = None
     if excel is None:
         return
+    # 配置提示框失败也必须尝试 Quit。释放最后一个 COM 引用本身可能阻塞。
+    started = perf_counter()
+    errors = []
     try:
         excel.DisplayAlerts = False
+    except Exception as exc:
+        errors.append(f"DisplayAlerts={type(exc).__name__}")
+    try:
         excel.Quit()
-    except Exception:
-        pass
+    except Exception as exc:
+        errors.append(f"Quit={type(exc).__name__}")
+    quit_done = perf_counter()
+    del excel
+    finished = perf_counter()
+    if errors or finished - started >= 2:
+        log_event(
+            "invoice_content_merge", "迈创 Excel 退出异常或耗时较长",
+            stage="5", level="WARNING",
+            detail=(f"退出请求 {quit_done - started:.3f}s，释放引用 {finished - quit_done:.3f}s "
+                    + " ".join(errors)),
+        )
 
 
 atexit.register(close_mc_excel)
@@ -47,13 +65,17 @@ def _mc_calculator():
         import win32com.client as win32
 
         excel = win32.DispatchEx("Excel.Application")
-        excel.Visible = False
-        excel.DisplayAlerts = False
-        excel.AskToUpdateLinks = False
-        excel.AlertBeforeOverwriting = False
-        excel.ScreenUpdating = False
-        excel.EnableEvents = False
         _mc_excel = excel
+        try:
+            excel.Visible = False
+            excel.DisplayAlerts = False
+            excel.AskToUpdateLinks = False
+            excel.AlertBeforeOverwriting = False
+            excel.ScreenUpdating = False
+            excel.EnableEvents = False
+        except Exception:
+            close_mc_excel()
+            raise
     return _mc_excel
 
 
@@ -302,30 +324,29 @@ class McAdapter(InvoiceMergeAdapter):
                 count=1,
             )
 
-    def _read_source(self, path: Path) -> tuple[dict[str, object], list[list]]:
+    def source_values(self, sheet) -> tuple[dict[str, object], list[list]]:
+        """仅提取合并使用的值，不持有工作表或单元格对象。"""
+        flags = {coord: sheet[coord].value for coord in self.FLAG_CELLS}
+        start = self.template_config().data_start_row
+        rows = []
+        empty_run = 0
+        for values in sheet.iter_rows(min_row=start, max_row=start + 199,
+                                      max_col=self.LAST_DATA_COL, values_only=True):
+            if self._is_data_carton(values[0]):
+                rows.append(list(values))
+                empty_run = 0
+            else:
+                empty_run += 1
+                if empty_run >= self.EMPTY_CARTON_STOP:
+                    break
+        return flags, rows
 
+    def _read_source(self, path: Path) -> tuple[dict[str, object], list[list]]:
         workbook = load_workbook(path, data_only=False)
         try:
             if self.SOURCE_SHEET not in workbook.sheetnames:
                 raise AdapterError(f"{path.name}：缺少工作表【{self.SOURCE_SHEET}】")
-            sheet = workbook[self.SOURCE_SHEET]
-            flags = {coord: sheet[coord].value for coord in self.FLAG_CELLS}
-            start = self.template_config().data_start_row
-            rows: list[list] = []
-            empty_run = 0
-            for row_index in range(start, start + 200):
-                values = [
-                    sheet.cell(row_index, col).value
-                    for col in range(1, self.LAST_DATA_COL + 1)
-                ]
-                if self._is_data_carton(values[0]):
-                    rows.append(values)
-                    empty_run = 0
-                else:
-                    empty_run += 1
-                    if empty_run >= self.EMPTY_CARTON_STOP:
-                        break
-            return flags, rows
+            return self.source_values(workbook[self.SOURCE_SHEET])
         finally:
             workbook.close()
 
@@ -348,8 +369,9 @@ class McAdapter(InvoiceMergeAdapter):
 
         flags: dict[str, object] = {}
         data_rows: list[list] = []
+        prepared_sources = group.get("verified_mc_sources", {})
         for index, source in enumerate(inputs):
-            source_flags, rows = self._read_source(source)
+            source_flags, rows = prepared_sources.get(source) or self._read_source(source)
             if not rows:
                 raise AdapterError(f"{source.name}：没有找到明细行")
             if index == 0:
@@ -380,7 +402,7 @@ class McAdapter(InvoiceMergeAdapter):
         if MC_TEMPLATE_PATH.stat().st_mtime != template_mtime:
             raise AdapterError("官方迈创发票模板被改到了，请检查")
 
-    def validate_output(self, output_path, group: dict) -> list[str]:
+    def validate_output(self, output_path, group: dict, *, on_validated=None) -> list[str]:
 
         errors = []
         path = Path(output_path)
@@ -465,6 +487,8 @@ class McAdapter(InvoiceMergeAdapter):
                         f"{path.name}：{carton} 的 R 列图片链接为空"
                     )
 
+            if not errors and on_validated is not None:
+                on_validated(path, workbook)
         finally:
             workbook.close()
 

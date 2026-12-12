@@ -9,7 +9,7 @@ from app.services.batch_service import (
     STATUS_QUICK_MERGED,
     STATUS_SECOND_SCAN_PASSED,
     BatchRecord,
-    load_batch,
+    reload_batch,
 )
 from app.services.invoice_fast_merge_service import run_quick_merge
 from app.services.invoice_second_scan_service import run_second_scan
@@ -28,7 +28,7 @@ class PrepareMergeResult:
 
 def _reload(batch: BatchRecord) -> BatchRecord:
 
-    record = load_batch(batch.directory)
+    record = reload_batch(batch)
     return record if record is not None else batch
 
 

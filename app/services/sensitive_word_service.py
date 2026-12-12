@@ -598,9 +598,17 @@ def _cells_from_headers(workbook) -> list[tuple[str, str, str, str, str]]:
 def _scan_kyd_xls(path: Path, rules: list[KeywordRule]) -> list[SensitiveHit]:
 
     import xlrd
-    from openpyxl.utils import get_column_letter
 
     workbook = xlrd.open_workbook(str(path))
+    try:
+        return _scan_loaded_kyd_xls(path, workbook, rules)
+    finally:
+        workbook.release_resources()
+
+
+def _scan_loaded_kyd_xls(path: Path, workbook, rules: list[KeywordRule]) -> list[SensitiveHit]:
+    from openpyxl.utils import get_column_letter
+
     names = workbook.sheet_names()
     sheet_name = "模板" if "模板" in names else names[0]
     worksheet = workbook.sheet_by_name(sheet_name)
@@ -666,51 +674,64 @@ def scan_workbook(
         return _scan_kyd_xls(path, rules)
 
     workbook = load_workbook(path, data_only=False, read_only=False)
-    hits: list[SensitiveHit] = []
-
     try:
-        profiles = profiles if profiles is not None else load_scan_profiles()
-        carrier = detect_carrier(path, workbook)
-        profile = profiles.get(carrier)
-        start_override = profile.data_start_row if profile else None
-
-        cells = []
-        if profile:
-            cells = _cells_from_profile(workbook, profile)
-        if not cells:
-            cells = _cells_from_adapter(path, workbook, start_override)
-        if not cells:
-            cells = _cells_from_headers(workbook)
-
-        for sheet_name, address, field_code, field_name, raw in cells:
-            original = cell_to_text(raw)
-            normalized = normalize_text(raw)
-
-            for rule in rules:
-                if field_code not in rule.fields:
-                    continue
-
-                if keyword_hits_in_text(
-                    normalized,
-                    rule.keyword,
-                    rule.whitelist_phrases,
-                ):
-                    hits.append(
-                        SensitiveHit(
-                            file_path=str(path),
-                            sheet_name=sheet_name,
-                            cell_address=address,
-                            field_code=field_code,
-                            field_name=field_name,
-                            keyword=rule.keyword,
-                            category=rule.category,
-                            original_text=original,
-                            normalized_text=normalized,
-                        )
-                    )
+        return scan_loaded_workbook(path, workbook, rules, profiles)
     finally:
         workbook.close()
 
+
+def scan_loaded_workbook(
+    path: Path,
+    workbook,
+    rules: list[KeywordRule],
+    profiles: dict[str, ScanProfile] | None = None,
+) -> list[SensitiveHit]:
+    """读取已打开工作簿中的敏感词命中，工作簿由调用方关闭。"""
+    if path.suffix.lower() == ".xls":
+        # 校验器用按需模式打开。仍需完成原敏感词扫描的全工作簿读取。
+        workbook.sheets()
+        return _scan_loaded_kyd_xls(path, workbook, rules)
+    hits: list[SensitiveHit] = []
+
+    profiles = profiles if profiles is not None else load_scan_profiles()
+    carrier = detect_carrier(path, workbook)
+    profile = profiles.get(carrier)
+    start_override = profile.data_start_row if profile else None
+
+    cells = []
+    if profile:
+        cells = _cells_from_profile(workbook, profile)
+    if not cells:
+        cells = _cells_from_adapter(path, workbook, start_override)
+    if not cells:
+        cells = _cells_from_headers(workbook)
+
+    for sheet_name, address, field_code, field_name, raw in cells:
+        original = cell_to_text(raw)
+        normalized = normalize_text(raw)
+
+        for rule in rules:
+            if field_code not in rule.fields:
+                continue
+
+            if keyword_hits_in_text(
+                normalized,
+                rule.keyword,
+                rule.whitelist_phrases,
+            ):
+                hits.append(
+                    SensitiveHit(
+                        file_path=str(path),
+                        sheet_name=sheet_name,
+                        cell_address=address,
+                        field_code=field_code,
+                        field_name=field_name,
+                        keyword=rule.keyword,
+                        category=rule.category,
+                        original_text=original,
+                        normalized_text=normalized,
+                    )
+                )
     return hits
 
 
@@ -738,6 +759,15 @@ def aggregate_hits(hits: list[SensitiveHit]) -> list[dict]:
         item["cell_labels"].append(f"{hit.sheet_name}!{hit.cell_address}")
 
     return list(grouped.values())
+
+
+def sensitive_warning_messages(aggregates: list[dict], *, has_rules: bool) -> list[str]:
+    warnings = [] if has_rules else ["敏感词词库为空，请先维护词库后再检查"]
+    warnings.extend(
+        f"{Path(item['file_path']).name} / {item['keyword']} x{item['count']}"
+        for item in aggregates
+    )
+    return warnings
 
 
 def scan_paths(
@@ -779,12 +809,6 @@ def scan_paths(
     hits: list[SensitiveHit] = []
     errors: list[str] = []
     field_count = 0
-    warnings: list[str] = []
-
-    if not rules:
-        warnings.append(
-            "敏感词词库为空，请先维护词库后再检查"
-        )
 
     for file in unique:
         try:
@@ -797,11 +821,6 @@ def scan_paths(
     aggregates = aggregate_hits(hits)
     hit_files = {hit.file_path for hit in hits}
 
-    warnings.extend(
-        f"{Path(item['file_path']).name} / {item['keyword']} x{item['count']}"
-        for item in aggregates
-    )
-
     return SensitiveScanResult(
         file_count=len(unique),
         field_count=field_count,
@@ -809,7 +828,7 @@ def scan_paths(
         hit_file_count=len(hit_files),
         hits=hits,
         aggregates=aggregates,
-        warning_messages=warnings,
+        warning_messages=sensitive_warning_messages(aggregates, has_rules=bool(rules)),
         errors=errors,
     )
 

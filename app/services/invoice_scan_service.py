@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import configparser
 import hashlib
+import os
 import re
-from dataclasses import dataclass
+import sys
+from dataclasses import dataclass, field
+from io import BytesIO
 from pathlib import Path
 
 from openpyxl import load_workbook
+from openpyxl.worksheet.worksheet import Worksheet
 
 from app.invoice_config import (
     ALLOWED_EXTENSIONS,
@@ -75,6 +79,45 @@ class RegisteredSource:
 
 
 @dataclass
+class VerifiedSources:
+    """随当前批次传递，既不落盘也不保存工作簿。超出预算的文件按原流程读取。"""
+
+    metadata: dict[str, dict[str, str]] = field(default_factory=dict)
+    mc_values: dict[str, tuple[dict, list]] = field(default_factory=dict)
+    remaining_bytes: int = 1024 * 1024
+
+    def remember(self, digest: str, meta: dict, workbook) -> None:
+        if digest in self.metadata or self.remaining_bytes <= 0:
+            return
+        fields = {key: meta[key] for key in META_FIELDS}
+        cost = sys.getsizeof(fields) + sum(map(sys.getsizeof, fields.values())) + 256
+        if cost > self.remaining_bytes:
+            return
+        self.metadata[digest] = fields
+        self.remaining_bytes -= cost
+        if fields["CarrierCode"].upper() != "MC":
+            return
+        from app.services.invoice_adapters.mc_adapter import McAdapter
+
+        adapter = McAdapter()
+        if (fields["TemplateVersion"] != adapter.template_version
+                or adapter.SOURCE_SHEET not in workbook.sheetnames
+                or not isinstance(workbook[adapter.SOURCE_SHEET], Worksheet)):
+            return
+        flags, rows = adapter.source_values(workbook[adapter.SOURCE_SHEET])
+        # 特殊公式对象可能引用其它对象，交回适配器按原路径处理。
+        cost = sys.getsizeof(flags) + sys.getsizeof(rows) + sum(map(sys.getsizeof, rows))
+        for row in (flags.values(), *rows):
+            for value in row:
+                if not isinstance(value, (str, int, float, type(None))):
+                    return
+                cost += sys.getsizeof(value)
+        if cost <= self.remaining_bytes:
+            self.mc_values[digest] = flags, rows
+            self.remaining_bytes -= cost
+
+
+@dataclass
 class ScanResult:
     passed: bool
 
@@ -92,6 +135,8 @@ class ScanResult:
     snapshot_path: str | None = None
     country_code: str = ""
     carrier_code: str = ""
+    # 仅供本次批次复用，绝不从磁盘快照推定文件已通过完整解析。
+    verified: VerifiedSources = field(default_factory=VerifiedSources, repr=False, compare=False)
 
 
 # =========================================================
@@ -376,76 +421,51 @@ def resolve_invoice_scan_directories(
 def collect_invoice_files(
     directories: list[Path],
 ) -> list[Path]:
-
     files = []
-
     seen = set()
 
+    def on_walk_error(error: OSError) -> None:
+        # 与 Path.rglob 一样，跳过无权读取的目录，其它 I/O 异常照常报告。
+        if not isinstance(error, PermissionError):
+            raise error
+
     for directory in directories:
-
-        if not directory.exists():
-            continue
-
         if not directory.is_dir():
             continue
 
-        for path in directory.rglob(
-            "*"
-        ):
+        for folder, subdirs, names in os.walk(directory, onerror=on_walk_error):
+            subdirs[:] = [name for name in subdirs if name not in EXCLUDE_DIR_NAMES]
+            parent = Path(folder)
+            for name in names:
+                if os.path.splitext(name)[1].lower() not in ALLOWED_EXTENSIONS:
+                    continue
+                path = parent / name
+                if is_excel_junk_file(path) or not path.is_file():
+                    continue
+                resolved = path.resolve()
+                if resolved not in seen:
+                    seen.add(resolved)
+                    files.append(path)
 
-            if not path.is_file():
-                continue
-
-            if path.name.startswith(
-                "~$"
-            ):
-                continue
-
-            if is_excel_junk_file(path):
-                continue
-
-            if (
-                path.suffix.lower()
-                not in ALLOWED_EXTENSIONS
-            ):
-                continue
-
-            relative_parts = set(
-                path.relative_to(
-                    directory
-                ).parts[:-1]
-            )
-
-            if (
-                relative_parts
-                & EXCLUDE_DIR_NAMES
-            ):
-                continue
-
-            resolved = path.resolve()
-
-            if resolved in seen:
-                continue
-
-            seen.add(resolved)
-
-            files.append(path)
-
-    return sorted(
-        files,
-        key=lambda x:
-        str(x).lower(),
-    )
+    return sorted(files, key=lambda path: str(path).lower())
 
 
 # =========================================================
 # 读取 _SystemMeta
 # =========================================================
 
+@dataclass(frozen=True)
+class _SourceContent:
+    data: bytes
+    digest: str
+    verified: VerifiedSources
+
+
 def read_system_meta(
     path: Path,
     *,
     read_only: bool = False,
+    capture: _SourceContent | None = None,
 ) -> tuple[
     dict | None,
     str | None,
@@ -454,7 +474,7 @@ def read_system_meta(
     try:
 
         workbook = load_workbook(
-            path,
+            path if capture is None else BytesIO(capture.data),
             read_only=read_only,
             data_only=False,
             keep_links=False,
@@ -538,11 +558,50 @@ def read_system_meta(
                 + ", ".join(missing)
             )
 
+        if capture is not None and not read_only:
+            capture.verified.remember(capture.digest, values, workbook)
         return values, None
 
     finally:
 
         workbook.close()
+
+
+def _scan_source(path: Path, verified: VerifiedSources) -> tuple[dict | None, str | None, str | None]:
+    """同一份字节完成完整解析与摘要计算。大文件保持原有的分块读取方式。"""
+    limit = 1024 * 1024
+    try:
+        if path.stat().st_size <= limit:
+            with path.open("rb") as source:
+                content = source.read(limit + 1)
+            if len(content) <= limit:
+                digest = hashlib.sha256(content).hexdigest()
+                meta, error = read_system_meta(path, capture=_SourceContent(content, digest, verified))
+                return meta, error, digest
+    except OSError as exc:
+        return None, f"{path.name}：Excel 无法读取：{exc}", None
+    meta, error = read_system_meta(path)
+    return meta, error, None
+
+
+def read_verified_copy(
+    path: Path, verified: VerifiedSources,
+) -> tuple[dict | None, str | None, str | None]:
+    """每次重新核对副本的完整内容。未命中时保留原始解析和错误提示。"""
+    try:
+        if verified.metadata:
+            digest = sha256_file(path)
+            if digest in verified.metadata:
+                return verified.metadata[digest], None, digest
+        else:
+            digest = None
+        # 未命中时保留原来的完整解析，包括工作表损坏检查。
+        meta, error = read_system_meta(path)
+        if error:
+            return None, error, None
+        return meta, None, digest or sha256_file(path)
+    except OSError as exc:
+        return None, f"{path.name}：SHA256 失败：{exc}", None
 
 
 def _keep_latest_generation(
@@ -666,14 +725,14 @@ def scan_original_invoices(
     fba_warehouse = {}
 
     staged: list[tuple[Path, dict]] = []
+    digests = {}
+    verified = VerifiedSources()
 
     for path in files:
         if _is_outside_scan_dates(path, allowed_dates):
             continue
 
-        meta, meta_error = (
-            read_system_meta(path)
-        )
+        meta, meta_error, digest = _scan_source(path, verified)
 
         if meta_error:
 
@@ -703,6 +762,8 @@ def scan_original_invoices(
             errors.append(f"{path.name}：{exc}")
             continue
         staged.append((path, meta))
+        if digest is not None:
+            digests[path] = digest
 
     kept, generation_warnings = _keep_latest_generation(
         staged
@@ -885,9 +946,7 @@ def scan_original_invoices(
 
         try:
 
-            file_hash = (
-                sha256_file(path)
-            )
+            file_hash = digests.get(path) or sha256_file(path)
 
         except Exception as exc:
 
@@ -953,6 +1012,10 @@ def scan_original_invoices(
     elif not errors:
         errors.append("所选日期范围内没有发票")
 
+    accepted = {item.sha256 for item in records}
+    for digest in verified.metadata.keys() - accepted:
+        del verified.metadata[digest]
+        verified.mc_values.pop(digest, None)
     return ScanResult(
         passed=not errors,
 
@@ -985,4 +1048,5 @@ def scan_original_invoices(
         warnings=warnings,
         country_code=selected_country,
         carrier_code=selected_carrier,
+        verified=verified if not errors else VerifiedSources(),
     )
